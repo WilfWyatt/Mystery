@@ -80,9 +80,24 @@
   };
 
   var W = 0, H = 0, DPR = 1, S = 64, camY = 0, camTarget = 0;
+  var reduceMotion = false;
+  try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
 
   // keep the active slab a little lower on short (landscape phone) screens
   function focusY() { return H * (H < 560 ? 0.47 : 0.36); }
+
+  // The backdrop is static between blocks, so rasterise it once and blit it.
+  var bgLayer = null;
+  var bgCtx = null;
+  var bgKey = '';
+  try {
+    bgLayer = document.createElement('canvas');
+    bgCtx = bgLayer.getContext('2d');
+  } catch (e) { bgLayer = null; bgCtx = null; }
+
+  // Cached radial gradient for glows (replaces per-frame shadowBlur).
+  var glowKey = '';
+  var glowGrad = null;
   var shakeMag = 0, shakeX = 0, shakeY = 0;
   var dust = [];
 
@@ -293,7 +308,7 @@
     var tint = m.gold ? hexRgb(GOLD) : pal.block;
 
     if (perfect) {
-      shake(4.2);
+      shake(2.4);
       flash(ncx, ncz, nsx, nsz, cy + 1, 1);
       burst(centre[0], centre[1], 16, tint, 260);
       addText(edgeX, centre[1] + 3, 'PERFECT', '#ffffff', 16, 'left');
@@ -308,7 +323,6 @@
         store.set('spire.bestStreak', game.bestStreak);
       }
     } else {
-      shake(1.5);
       burst(centre[0], centre[1], 6, tint, 130);
       addText(edgeX, centre[1] + 3, '+' + gain, 'rgba(255,255,255,0.62)', 14, 'left');
       Sound.drop();
@@ -340,7 +354,7 @@
       game.beatsBest = true;
       addText(W / 2, H * 0.24, 'NEW BEST', '#9ff5d8', 20);
       Sound.best();
-      shake(3);
+      shake(2);
     }
     if (game.beatsBest) ui.best.textContent = String(game.score);
 
@@ -352,7 +366,7 @@
   function die(off, axis) {
     game.state = 'dying';
     game.overAt = game.time;
-    shake(11);
+    shake(8);
     Sound.fail();
 
     var m = game.moving;
@@ -405,7 +419,10 @@
   }
 
   // ────────────────────────────── fx ──────────────────────────────
-  function shake(mag) { shakeMag = Math.min(shakeMag + mag, 13); }
+  function shake(mag) {
+    if (reduceMotion) return;
+    shakeMag = Math.min(shakeMag + mag, 10);
+  }
 
   function flash(cx, cz, sx, sz, y, power) {
     game.flashes.push({ cx: cx, cz: cz, sx: sx, sz: sz, y: y, life: 0.34, ttl: 0.34, power: power });
@@ -480,10 +497,11 @@
   function update(dt, t) {
     game.time = t;
 
-    shakeMag *= Math.exp(-8.5 * dt);
+    // slow, fast-decaying kick instead of a high-frequency buzz
+    shakeMag *= Math.exp(-13 * dt);
     if (shakeMag < 0.03) shakeMag = 0;
-    shakeX = Math.sin(t * 61) * shakeMag;
-    shakeY = Math.cos(t * 47) * shakeMag * 0.75;
+    shakeX = Math.sin(t * 33) * shakeMag;
+    shakeY = Math.cos(t * 24) * shakeMag * 0.8;
 
     var target = focusY() + game.blocks.length * S;
     camTarget = target;
@@ -538,34 +556,76 @@
   }
 
   // ────────────────────────────── render ──────────────────────────────
-  function drawBackground(t, pal) {
-    var g = ctx.createLinearGradient(0, 0, 0, H);
+  function buildBackdrop(pal) {
+    var key = W + 'x' + H + '(' + (pal.bg1[0] | 0) + ',' + (pal.bg1[1] | 0) + ',' + (pal.bg1[2] | 0) + ')';
+    if (!bgLayer || !bgCtx) return false;
+    if (key === bgKey) return true;
+    bgKey = key;
+    if (bgLayer.width !== Math.round(W * DPR) || bgLayer.height !== Math.round(H * DPR)) {
+      bgLayer.width = Math.round(W * DPR);
+      bgLayer.height = Math.round(H * DPR);
+    }
+    bgCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    var g = bgCtx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, shade(pal.bg1, 1));
     g.addColorStop(1, shade(pal.bg2, 1));
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    bgCtx.fillStyle = g;
+    bgCtx.fillRect(0, 0, W, H);
 
-    // horizon glow behind the tower
     var cy = H * 0.52;
-    var rg = ctx.createRadialGradient(W / 2, cy, 0, W / 2, cy, Math.max(W, H) * 0.62);
+    var rg = bgCtx.createRadialGradient(W / 2, cy, 0, W / 2, cy, Math.max(W, H) * 0.62);
     rg.addColorStop(0, rgba(pal.glow, 0.34));
     rg.addColorStop(0.45, rgba(pal.glow, 0.1));
     rg.addColorStop(1, rgba(pal.glow, 0));
-    ctx.fillStyle = rg;
-    ctx.fillRect(0, 0, W, H);
+    bgCtx.fillStyle = rg;
+    bgCtx.fillRect(0, 0, W, H);
+    return true;
+  }
 
-    // drifting dust
+  function drawBackground(t, pal) {
+    if (buildBackdrop(pal)) {
+      ctx.drawImage(bgLayer, 0, 0, W, H);
+    } else {
+      var g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, shade(pal.bg1, 1));
+      g.addColorStop(1, shade(pal.bg2, 1));
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // drifting dust: one path, one fill
     ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.17)';
+    ctx.beginPath();
     var drift = (camY * 0.06) % H;
     for (var i = 0; i < dust.length; i++) {
       var p = dust[i];
       var yy = (p.y * H + t * p.sp * 60 - drift) % H;
       if (yy < 0) yy += H;
-      ctx.fillStyle = 'rgba(255,255,255,' + p.a + ')';
-      ctx.beginPath();
+      ctx.moveTo(p.x * W + p.r, yy);
       ctx.arc(p.x * W, yy, p.r, 0, TAU);
-      ctx.fill();
     }
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function glowAt(cx, cy, r, color) {
+    var key = (color[0] | 0) + ',' + (color[1] | 0) + ',' + (color[2] | 0) + ',' + (r | 0);
+    if (key !== glowKey) {
+      glowKey = key;
+      glowGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+      glowGrad.addColorStop(0, rgba(color, 0.5));
+      glowGrad.addColorStop(0.45, rgba(color, 0.16));
+      glowGrad.addColorStop(1, rgba(color, 0));
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(cx, cy);
+    ctx.scale(1, 0.5);
+    ctx.fillStyle = glowGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TAU);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -596,10 +656,7 @@
     if (sx <= 0.001 || sz <= 0.001) return;
     var q = quads(cx, cz, sx, sz, y, h);
     ctx.globalAlpha = alpha == null ? 1 : alpha;
-    if (glow) {
-      ctx.shadowColor = rgba(color, 0.9);
-      ctx.shadowBlur = 22;
-    }
+    if (glow) glowAt(px(cx, cz), py(cx, cz, y + h), S * 1.4, color);
     poly(q.left, shade(color, 0.8));
     poly(q.right, shade(color, 0.58));
 
@@ -612,10 +669,7 @@
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    if (glow) ctx.shadowBlur = 8;
     poly(q.top, shade(color, 1.18));
-    ctx.shadowBlur = 0;
-    ctx.shadowColor = 'transparent';
 
     // rim light on the top face
     ctx.beginPath();
@@ -698,8 +752,6 @@
       ctx.globalAlpha = fa * 0.5;
       ctx.strokeStyle = 'rgba(255,255,255,1)';
       ctx.lineWidth = 1.5 + fa * 1.5;
-      ctx.shadowColor = 'rgba(255,255,255,0.9)';
-      ctx.shadowBlur = 22;
       ctx.beginPath();
       ctx.moveTo(q3.top[0][0], q3.top[0][1]);
       for (var z2 = 1; z2 < 4; z2++) ctx.lineTo(q3.top[z2][0], q3.top[z2][1]);
