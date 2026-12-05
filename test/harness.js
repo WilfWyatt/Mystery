@@ -55,6 +55,7 @@ const HOOK =
   'window.__T = {\n' +
   '  get game(){ return game; },\n' +
   '  get moving(){ return game.moving; },\n' +
+  '  get ui(){ return ui; },\n' +
   '  drop: function(){ drop(); },\n' +
   '  start: function(){ startRun(); },\n' +
   '  step: function(dt, t){ update(dt, t); }\n' +
@@ -85,7 +86,7 @@ function boot(opts) {
     hidden: false
   };
 
-  const storeMap = new Map();
+  const storeMap = opts.storeMap || new Map();
   const storage = {
     getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
     setItem: (k, v) => storeMap.set(k, String(v))

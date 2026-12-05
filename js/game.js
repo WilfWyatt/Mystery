@@ -76,7 +76,10 @@
     finalBest: document.getElementById('final-best'),
     bestNote: document.getElementById('best-note'),
     runs: document.getElementById('runs'),
-    mute: document.getElementById('mute')
+    mute: document.getElementById('mute'),
+    coach: document.getElementById('coach'),
+    coachEyebrow: document.getElementById('coach-eyebrow'),
+    coachText: document.getElementById('coach-text')
   };
 
   var W = 0, H = 0, DPR = 1, S = 64, camY = 0, camTarget = 0;
@@ -171,6 +174,58 @@
     flashes: []
   };
 
+  // ────────────────────────────── first-run coach ──────────────────────────────
+  // Shown once, ever: points at the perfect window, says why it matters, leaves.
+  var coach = { active: false, drops: 0, hold: 0, closing: false };
+  var COACH_AIM = [
+    'Dead centre',
+    'Land the slab on the bright line. Perfect pays 20 × your streak and grows the slab back.'
+  ];
+
+  function setCoach(eyebrow, text) {
+    ui.coachEyebrow.textContent = eyebrow;
+    ui.coachText.textContent = text;
+    ui.coach.classList.add('is-on');
+  }
+
+  function coachBegin() {
+    if (store.get('spire.coached', false)) return;
+    var shows = store.get('spire.coachShows', 0) || 0;
+    if (shows >= 2) { coachRetire(); return; }
+    store.set('spire.coachShows', shows + 1);
+    coach.active = true;
+    coach.drops = 0;
+    coach.hold = 0;
+    coach.closing = false;
+    setCoach(COACH_AIM[0], COACH_AIM[1]);
+  }
+
+  function coachRetire() {
+    coach.active = false;
+    coach.hold = 0;
+    ui.coach.classList.remove('is-on');
+    store.set('spire.coached', true);
+  }
+
+  function coachOnDrop(perfect) {
+    coach.drops += 1;
+    if (perfect) {
+      setCoach('Perfect', 'That is it. Chain them: the slab grows back and the payout climbs with your streak.');
+      coach.hold = 2.6;
+      coach.closing = true;
+      return;
+    }
+    if (coach.drops >= 2) {
+      setCoach('Off centre', 'Dead centre is the bright line. Perfect grows the slab; anything else shaves it.');
+      coach.hold = 2.4;
+      coach.closing = true;
+      return;
+    }
+    setCoach('Off centre', 'The bright line is dead centre. Land on it and the slab grows back instead of shrinking.');
+    coach.hold = 3.2;
+    coach.closing = false;
+  }
+
   // ────────────────────────────── projection ──────────────────────────────
   function px(x, z) { return W / 2 + (x - z) * ISO * S; }
   function py(x, z, y) { return camY + ((x + z) * 0.5 - y) * S; }
@@ -240,6 +295,7 @@
     ui.start.classList.add('is-hidden');
     ui.over.classList.add('is-hidden');
     app.classList.remove('is-menu');
+    coachBegin();
     Sound.init();
   }
 
@@ -360,6 +416,7 @@
     ui.score.textContent = String(game.score);
     popScore();
     setStreak(game.streak, perfect);
+    if (coach.active) coachOnDrop(perfect);
 
     if (!game.beatsBest && game.best > 0 && game.score > game.best) {
       game.beatsBest = true;
@@ -381,6 +438,8 @@
     game.overAt = game.time;
     shake(8);
     Sound.fail();
+    // a death has taught the lesson one way or another; stop coaching
+    if (coach.active) coachRetire();
 
     var m = game.moving;
     var base = topBlock();
@@ -509,6 +568,15 @@
   // ────────────────────────────── update ──────────────────────────────
   function update(dt, t) {
     game.time = t;
+
+    if (coach.active && coach.hold > 0) {
+      coach.hold -= dt;
+      if (coach.hold <= 0) {
+        coach.hold = 0;
+        if (coach.closing) coachRetire();
+        else setCoach(COACH_AIM[0], COACH_AIM[1]);
+      }
+    }
 
     // slow, fast-decaying kick instead of a high-frequency buzz
     shakeMag *= Math.exp(-13 * dt);
@@ -666,6 +734,90 @@
     ctx.restore();
   }
 
+  // The perfect window, projected onto the face the slab is about to land on.
+  // Drawn after the slab and additively, so the line reads through it as you
+  // line the two up instead of being hidden by it.
+  function drawCoachTarget() {
+    if (!coach.active || game.state !== 'playing' || !game.moving) return;
+    var base = topBlock();
+    var m = game.moving;
+    var y = game.blocks.length;   // world height of the surface being landed on
+    var tol = 0.12;               // must match the perfect window in drop()
+    var xAxis = m.axis === 'x';
+    var x0 = base.cx - base.sx / 2, x1 = base.cx + base.sx / 2;
+    var z0 = base.cz - base.sz / 2, z1 = base.cz + base.sz / 2;
+
+    function seg(t, ext, rise) {
+      var e = ext || 0, yy = y + (rise || 0);
+      if (xAxis) {
+        var gx = base.cx + t;
+        return [px(gx, z0 - e), py(gx, z0 - e, yy), px(gx, z1 + e), py(gx, z1 + e, yy)];
+      }
+      var gz = base.cz + t;
+      return [px(x0 - e, gz), py(x0 - e, gz, yy), px(x1 + e, gz), py(x1 + e, gz, yy)];
+    }
+
+    var pulse = reduceMotion ? 0.86 : 0.72 + 0.28 * Math.sin(game.time * 3.6);
+    var lo = seg(-tol, 0), hi = seg(tol, 0), mid = seg(0, 0.07);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // A soft beam standing on the line. Without it the marker reads as another
+    // edge highlight on the slab; with it the eye finds the target from across
+    // the screen and the slab visibly passes through it on the way past.
+    var bLo = seg(-tol, 0.05, 0), bHi = seg(tol, 0.05, 0);
+    var tLo = seg(-tol, 0.05, 1.3), tHi = seg(tol, 0.05, 1.3);
+    var beam = ctx.createLinearGradient(
+      (bLo[0] + bHi[0]) / 2, (bLo[1] + bHi[1]) / 2,
+      (tLo[0] + tHi[0]) / 2, (tLo[1] + tHi[1]) / 2
+    );
+    beam.addColorStop(0, 'rgba(186,216,255,' + (0.26 * pulse).toFixed(3) + ')');
+    beam.addColorStop(0.55, 'rgba(186,216,255,' + (0.1 * pulse).toFixed(3) + ')');
+    beam.addColorStop(1, 'rgba(186,216,255,0)');
+    ctx.beginPath();
+    ctx.moveTo(bLo[0], bLo[1]);
+    ctx.lineTo(bHi[0], bHi[1]);
+    ctx.lineTo(tHi[0], tHi[1]);
+    ctx.lineTo(tLo[0], tLo[1]);
+    ctx.closePath();
+    ctx.fillStyle = beam;
+    ctx.fill();
+
+    // the window itself
+    ctx.beginPath();
+    ctx.moveTo(lo[0], lo[1]);
+    ctx.lineTo(lo[2], lo[3]);
+    ctx.lineTo(hi[2], hi[3]);
+    ctx.lineTo(hi[0], hi[1]);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(198,224,255,' + (0.3 * pulse).toFixed(3) + ')';
+    ctx.fill();
+
+    // its edges
+    ctx.strokeStyle = 'rgba(215,234,255,' + (0.72 * pulse).toFixed(3) + ')';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(lo[0], lo[1]);
+    ctx.lineTo(lo[2], lo[3]);
+    ctx.moveTo(hi[0], hi[1]);
+    ctx.lineTo(hi[2], hi[3]);
+    ctx.stroke();
+
+    // dead centre: a wide halo, then a crisp line on top
+    ctx.beginPath();
+    ctx.moveTo(mid[0], mid[1]);
+    ctx.lineTo(mid[2], mid[3]);
+    ctx.strokeStyle = 'rgba(150,190,255,' + (0.34 * pulse).toFixed(3) + ')';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.96 * pulse).toFixed(3) + ')';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   function drawBlock(cx, cz, sx, sz, y, h, color, glow, alpha) {
     if (sx <= 0.001 || sz <= 0.001) return;
     var q = quads(cx, cz, sx, sz, y, h);
@@ -729,6 +881,8 @@
       var mc = m.gold ? hexRgb(GOLD) : pal.block;
       drawBlock(mcx, mcz, base.sx, base.sz, game.blocks.length + 0.05, 1, mc, true, 1);
     }
+
+    drawCoachTarget();
 
     // debris
     for (var d = 0; d < game.debris.length; d++) {

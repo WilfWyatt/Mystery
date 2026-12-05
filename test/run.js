@@ -143,5 +143,60 @@ test('a clean landing does not play the whoosh', () => {
     'clean drop should not graze: ' + h.sound.join(', '));
 });
 
+test('the coach shows on the first run and points at the centre', () => {
+  const h = boot({ spySound: true });
+  eq(h.api.ui.coach.classList.contains('is-on'), false, 'coach before the first run');
+  h.api.start();
+  eq(h.api.ui.coach.classList.contains('is-on'), true, 'coach on the first run');
+  assert(/bright line/.test(h.api.ui.coachText.textContent),
+    'coach should point at the line, got: ' + h.api.ui.coachText.textContent);
+});
+
+test('a perfect explains the payoff, then the coach retires for good', () => {
+  const storeMap = new Map();
+  const h = boot({ spySound: true, storeMap });
+  h.api.start();
+  toCentre(h);
+  h.api.drop();
+  eq(h.api.ui.coachEyebrow.textContent, 'Perfect', 'eyebrow after a perfect');
+  eq(h.api.ui.coach.classList.contains('is-on'), true, 'coach while the payoff shows');
+
+  h.advanceFor(3);
+  eq(h.api.ui.coach.classList.contains('is-on'), false, 'coach after the payoff expires');
+
+  h.api.start();
+  eq(h.api.ui.coach.classList.contains('is-on'), false, 'coach on the next run');
+
+  const later = boot({ spySound: true, storeMap });
+  later.api.start();
+  eq(later.api.ui.coach.classList.contains('is-on'), false, 'coach in a fresh session');
+});
+
+test('two off-centre drops still retire the coach', () => {
+  const h = boot({ spySound: true });
+  h.api.start();
+  h.advanceFor(0.4);
+  h.api.moving.t = spanOf(h) - 0.3; // survives, clearly not perfect
+  h.api.drop();
+  eq(h.api.ui.coachEyebrow.textContent, 'Off centre', 'eyebrow after a miss');
+  eq(h.api.ui.coach.classList.contains('is-on'), true, 'coach keeps helping after one miss');
+
+  h.advanceFor(0.6);
+  h.api.moving.t = spanOf(h) - 0.3;
+  h.api.drop();
+  h.advanceFor(3);
+  eq(h.api.ui.coach.classList.contains('is-on'), false, 'coach after the second miss');
+});
+
+test('a death ends the coach so it never nags', () => {
+  const h = boot({ spySound: true });
+  h.api.start();
+  h.advanceFor(0.4);
+  h.api.moving.t = h.api.moving.amp; // walks off the edge
+  h.api.drop();
+  eq(h.api.game.state, 'dying', 'state');
+  eq(h.api.ui.coach.classList.contains('is-on'), false, 'coach after a death');
+});
+
 console.log('\n  ' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);
