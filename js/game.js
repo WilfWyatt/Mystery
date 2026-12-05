@@ -260,6 +260,7 @@
       dir: -side,
       amp: amp,
       speed: spd,
+      age: 0,
       gold: isGoldLevel()
     };
   }
@@ -276,8 +277,14 @@
     var overlap = span - Math.abs(off);
     var zoneBefore = Math.floor(game.blocks.length / 20);
 
-    // nothing to stand on, or too thin to hold a tower
-    if (overlap <= 0.07) { die(off, axis); return; }
+    // Nothing to stand on, or too thin to hold a tower. A tap this soon after a
+    // slab appears is a stray tap (or the second half of a double tap), not a
+    // decision, so it must never end the run.
+    if (overlap <= 0.07) {
+      if (m.age < 0.3) return;
+      die(off, axis);
+      return;
+    }
 
     var perfect = Math.abs(off) <= 0.12;
     var ncx = base.cx, ncz = base.cz, nsx = base.sx, nsz = base.sz;
@@ -326,6 +333,10 @@
       burst(centre[0], centre[1], 6, tint, 130);
       addText(edgeX, centre[1] + 3, '+' + gain, 'rgba(255,255,255,0.62)', 14, 'left');
       Sound.drop();
+      // Near miss: you survived by a hair. Audio only, by design — a visual
+      // celebration would reward what should feel like a scare.
+      var grazeLine = Math.min(0.26, span * 0.4);
+      if (overlap <= grazeLine) Sound.graze(1 - overlap / grazeLine);
     }
 
     // shed the overhang
@@ -360,6 +371,8 @@
 
     if (Math.floor(game.blocks.length / 20) > zoneBefore) Sound.zone();
 
+    // swallow the rest of a tap burst so one gesture places exactly one block
+    game.lockUntil = game.time + 0.12;
     spawnMoving(axis === 'x' ? 'z' : 'x');
   }
 
@@ -514,6 +527,7 @@
 
     if (game.state === 'playing' && game.moving) {
       var m = game.moving;
+      m.age += dt;
       m.t += m.dir * m.speed * dt;
       if (m.t > m.amp) { m.t = m.amp; m.dir = -1; }
       else if (m.t < -m.amp) { m.t = -m.amp; m.dir = 1; }

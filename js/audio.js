@@ -78,6 +78,8 @@ var Sound = (function () {
     src.stop(t0 + dur + 0.02);
   }
 
+  function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
   // pentatonic ladder for climbing perfect streaks
   var LADDER = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
 
@@ -113,6 +115,28 @@ var Sound = (function () {
     best: function () {
       tone(660, 0.14, 'sine', 0.12);
       tone(990, 0.26, 'triangle', 0.12, null, 0.1);
+    },
+    // near-miss: a filtered noise swipe that rises with how close you came
+    graze: function (intensity) {
+      if (!ready || muted) return;
+      var k = clamp01(intensity || 0);
+      var t0 = ac.currentTime;
+      var src = ac.createBufferSource();
+      src.buffer = noise();
+      var f = ac.createBiquadFilter();
+      f.type = 'bandpass';
+      f.Q.value = 1.2;
+      f.frequency.setValueAtTime(360 + 240 * k, t0);
+      f.frequency.exponentialRampToValueAtTime(2500 + 900 * k, t0 + 0.15);
+      var g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.09 + 0.1 * k, t0 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
+      src.connect(f);
+      f.connect(g);
+      g.connect(master);
+      src.start(t0);
+      src.stop(t0 + 0.26);
     },
     fail: function () {
       tone(220, 0.5, 'sawtooth', 0.13, 55);
